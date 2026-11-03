@@ -53,6 +53,9 @@ class Engine:
     require_mount: Optional[str] = None # refuse to switch if this path is not mounted
     hermes: HermesProfile = field(default_factory=HermesProfile)
     default: bool = False               # exactly one engine may be the rollback target
+    served_name: Optional[str] = None   # the model id the engine ADVERTISES when it differs from api_name
+    verify_script: Optional[str] = None # repo-root-relative integrity script to run before switching to it
+    display: Optional[dict] = None      # UI card data: name, engine, blurb, facts, stages, ablate...
 
     def __post_init__(self):
         if not _ID_RE.match(self.id):
@@ -86,6 +89,9 @@ def _engine_from_dict(d: dict) -> Engine:
         require_mount=d.get("require_mount"),
         hermes=hermes,
         default=bool(d.get("default", False)),
+        served_name=d.get("served_name"),
+        verify_script=d.get("verify_script"),
+        display=d.get("display"),
     )
 
 
@@ -122,6 +128,9 @@ def save(path: str, engines: list[Engine]) -> None:
             "port": e.port, "api_name": e.api_name, "health_url": e.health_url,
             "boot_budget_s": e.boot_budget_s, "gpu_free_mib": e.gpu_free_mib,
             "require_mount": e.require_mount,
+            "served_name": e.served_name,
+            "verify_script": e.verify_script,
+            "display": e.display,
             "hermes": {
                 "reasoning_effort": e.hermes.reasoning_effort,
                 "max_concurrent_children": e.hermes.max_concurrent_children,
@@ -147,14 +156,17 @@ def save(path: str, engines: list[Engine]) -> None:
 
 def to_bash_arrays(engines: list[Engine]) -> str:
     """Emit the declare -A lines bin/llm-switch evals. Quoted so no value can inject."""
-    lines = ["declare -A UNIT BOOT CONTAINER APINAME HEALTHURL"]
+    lines = ["declare -A UNIT BOOT CONTAINER APINAME HEALTHURL SERVEDNAME VERIFY GPUFREE"]
     for e in engines:
         lines.append(
             f"UNIT['{e.id}']='{e.unit}' "
             f"BOOT['{e.id}']={e.boot_budget_s} "
-            f"CONTAINER['{e.id}']='{e.container or ''}' "
+            f"CONTAINER['{e.unit}']='{e.container or ''}' "   # keyed by UNIT NAME, like the production script's stop-all loop
             f"APINAME['{e.id}']='{e.api_name}' "
-            f"HEALTHURL['{e.id}']='{e.health_url}'"
+            f"HEALTHURL['{e.id}']='{e.health_url}' "
+            f"SERVEDNAME['{e.id}']='{e.served_name or e.api_name}' "
+            f"VERIFY['{e.id}']='{e.verify_script or ''}' "
+            f"GPUFREE['{e.id}']={e.gpu_free_mib}"
         )
     default = next((e.id for e in engines if e.default), None)
     if default:

@@ -1,0 +1,6 @@
+#!/bin/bash
+# mock systemd-run: pretend the transient unit was accepted
+args=""
+for a in "$@"; do case "$a" in --unit=*) args="$args ${a#--unit=}";; esac; done
+echo "Running as transient unit:${args:- (unnamed)}"
+exit 0

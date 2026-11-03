@@ -1,11 +1,16 @@
 #!/bin/bash
-# mock curl: find the URL arg (the one starting with http)
+# mock curl: find the URL arg (absolute http(s) URLs, or the first host:port/path form
+# bin/llm-switch uses - "localhost:8091/v1/models"; flags like -m/-H/-d and their values
+# never contain a colon-slash pair before the URL appears)
 url=""
-for a in "$@"; do case "$a" in http*) url="$a";; esac; done
+for a in "$@"; do case "$a" in
+  http*) url="$a" ;;
+  *[/:]*) [ -z "$url" ] && url="$a" ;;
+esac; done
 case "$url" in
   *"/v1/models") echo '{"data":[{"id":"local-model"}]}' ;;
-  *"/v1/chat/completions") echo '{"choices":[{"message":{"content":"ready"}}]}' ;;
-  *"/metrics") echo '' ;;
+  *"/v1/chat/completions") echo '{"model":"local-model","choices":[{"message":{"content":"ready"}}]}' ;;
+  *"/metrics") printf 'vllm:num_requests_running{engine="0"} 0\nvllm:num_requests_waiting{engine="0"} 0\n' ;;
   *) echo '{"ok":true}' ;;
 esac
 exit 0

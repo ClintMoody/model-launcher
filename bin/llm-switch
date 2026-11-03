@@ -13,7 +13,7 @@
 #        LAUNCHER_PORT (default 8091; the serving port the health/smoke probes hit)
 set -uo pipefail
 
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 REG="${LAUNCHER_REGISTRY:-$HOME/.config/model-launcher/engines.json}"
 H="${LAUNCHER_HERMES_CFG:-$HERE/../hermes_cfg.py}"
 PORT="${LAUNCHER_PORT:-8091}"
@@ -43,14 +43,29 @@ for line in m.to_hermes_lines(sys.argv[3], eng):
 PY
 }
 
-# busy requests on the serving port (vLLM exposes /metrics; engines that don't -> 0)
+# busy requests on the serving port (vLLM exposes /metrics; engines that don't -> "unknown",
+# never idle: a metric we cannot read is not proof of an idle engine)
 busy_requests() {
-  curl -s -m 3 "localhost:$PORT/metrics" 2>/dev/null | awk '/^vllm:num_requests_(running|waiting)\{/{s+=$2} END{print int(s)}'
+  local metrics
+  metrics=$(curl -fsS -m 3 "localhost:$PORT/metrics" 2>/dev/null) || { echo unknown; return; }
+  printf '%s' "$metrics" | python3 -c '
+import json,re,sys
+s=sys.stdin.read()
+if s.lstrip().startswith("{"):
+    try:
+        live=json.loads(s)["live"]
+        print(int(live["active"])+int(live["queued"]))
+    except (ValueError, TypeError, KeyError):
+        print("unknown")
+else:
+    counts=re.findall(r"^vllm:num_requests_(?:running|waiting)\{[^\n]*?\}\s+([\d.]+)",s,re.M)
+    print(int(sum(map(float,counts))) if counts else "unknown")'
 }
 
-# wait until every GPU is under the target's gpu_free_mib (default 1500)
-wait_gpus_free() {
-  local threshold="${1:-1500}"
+# wait until every GPU is under the TARGET's gpu_free_mib (registry threshold; the desktop
+# takes ~300 MiB on GPU0, so the default 1500 leaves that headroom)
+wait_gpus_free() {  # $1 = target engine id
+  local threshold="${GPUFREE[$1]:-1500}"
   for i in $(seq 1 60); do
     busy=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | awk -v t="$threshold" '$1>t' | wc -l)
     [ "$busy" = 0 ] && return 0; sleep 2
@@ -98,28 +113,78 @@ apply_hermes() {  # $1 = engine id that is serving
   return 0
 }
 
-smoke() {  # $1 = engine id; one real completion using the engine's api_name
-  local model="${APINAME[$1]}"
-  curl -s -m 120 "localhost:$PORT/v1/chat/completions" -H 'Content-Type: application/json' \
-    -d "{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly: ready\"}],\"max_tokens\":8,\"temperature\":0,\"chat_template_kwargs\":{\"enable_thinking\":false}}" \
-    | python3 -c 'import sys,json;print("smoke:", json.load(sys.stdin)["choices"][0]["message"]["content"].strip())' 2>/dev/null || echo "smoke FAILED"
+served_name() {  # $1 = engine id -> the model id the engine actually advertises in responses
+  # vLLM sets --served-model-name; TabbyAPI engines echo the loaded model directory's basename,
+  # so a hard-coded assert would fail every exl3 switch even when the model answers fine.
+  # The registry carries each engine's served name (default: its api_name).
+  echo "${SERVEDNAME[$1]:-${APINAME[$1]:-local-model}}"
+}
+
+smoke_once() {  # $1 = engine id; the request asks for the engine's api_name like a real client does
+  local tgt=${1:-} want answer
+  want=$(served_name "$tgt")
+  answer=$(curl -fsS -m 120 "localhost:$PORT/v1/chat/completions" -H 'Content-Type: application/json' \
+    -d "{\"model\":\"${APINAME[$tgt]:-local-model}\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly: ready\"}],\"max_tokens\":16,\"temperature\":0,\"chat_template_kwargs\":{\"enable_thinking\":false}}" \
+    | python3 -c 'import json,sys; r=json.load(sys.stdin); m=r["choices"][0]["message"]; a=m.get("content"); assert r.get("model") == sys.argv[1] and isinstance(a,str) and a.strip(), "smoke: wrong served model or no text"; print(a.strip())' "$want") || return 1
+  printf 'smoke: %s (model=%s)\n' "$answer" "$want"
+}
+
+smoke_completion() {  # $1 = engine id; one retry (an empty first answer is usually a cold template)
+  smoke_once "$1" && return 0
+  echo "smoke: first response empty or failed; retrying once"
+  smoke_once "$1"
+}
+
+restore_previous() {  # $1 = previous healthy engine id, $2 = failed engine id
+  local previous=$1 failed=$2
+  if [ -n "${UNIT[$previous]:-}" ] && [ "$previous" != "$failed" ] && [ "$previous" != "$DEFAULT" ]; then
+    echo "!! $failed failed; restoring previous target $previous"
+    $SC stop "${UNIT[$failed]}" 2>/dev/null
+    switch "$previous" 0 && return 0
+    echo "!! previous target $previous failed to restore; trying $DEFAULT"
+  fi
+  if [ "$failed" != "$DEFAULT" ]; then
+    echo "!! restoring $DEFAULT fallback"
+    $SC stop "${UNIT[$failed]}" 2>/dev/null
+    switch "$DEFAULT" 0 && return 0
+  fi
+  echo "!! recovery failed; no healthy server verified"
+  return 1
+}
+
+sampling_prune() {  # $1 = serving engine id; re-probe the engine and drop any param it rejects
+  local SAMP="$HERE/../sampling_cfg.py"
+  [ -f "$SAMP" ] || return 0
+  local r code
+  r=$(python3 "$SAMP" prune 2>&1); code=$?
+  if [ $code -eq 0 ]; then
+    echo "sampler: $(echo "$r" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("message","ok"))' 2>/dev/null || echo "$r")"
+  else
+    echo "sampler: prune check failed (left as-is): $r"
+  fi
+  return 0
 }
 
 switch() {
-  local tgt=$1 rollback=$2
-  [ -n "${UNIT[$tgt]:-}" ] || { echo "unknown target: $tgt ($IDS)"; exit 2; }
+  local tgt=$1 rollback=$2 previous
+  previous=$(active_target)
+  [ -n "${UNIT[$tgt]:-}" ] || { echo "unknown target: $tgt (registered: $IDS)"; exit 2; }
   # optional mount requirement from the registry
   local mountreq
   mountreq=$(python3 -c "import json;print((json.load(open('$REG'))['engines'] and [e for e in json.load(open('$REG'))['engines'] if e['id']=='$tgt'][0].get('require_mount') or ''))")
   [ -n "$mountreq" ] && ! mountpoint -q "$mountreq" && { echo "ERROR: $mountreq (required by $tgt) is not mounted"; exit 1; }
+  # integrity gate from the registry (e.g. the Orca build's pinned SHA256 check)
+  local verify="${VERIFY[$tgt]:-}"
+  [ -n "$verify" ] && { python3 "$HERE/../$verify" || { echo "ERROR: $tgt failed its integrity gate (pinned SHA256 validation); keeping the current server"; return 1; }; }
   echo "stopping current server(s)..."
   if [ $PREEMPT = 1 ] && { $SC is-active -q "${UNIT[$tgt]}" || [ "$($SC is-active "${UNIT[$tgt]}" 2>/dev/null)" = activating ]; }; then
     echo "${UNIT[$tgt]} is already loading; waiting for it instead of restarting it"
-    if wait_up $tgt; then
-      smoke $tgt
-      apply_hermes $tgt; status; echo "DONE: $tgt is serving"; return 0
+    if wait_up "$tgt" && [ "$(active_target)" = "$tgt" ] && smoke_completion "$tgt"; then
+      apply_hermes "$tgt"; sampling_prune "$tgt"; status; echo "DONE: $tgt is serving"; return 0
     fi
-    echo "FAILED: $tgt did not come up"; return 1
+    echo "FAILED: $tgt did not pass readiness and completion"
+    [ "$rollback" = 1 ] && restore_previous "$previous" "$tgt"
+    return 1
   fi
   local serving=0; curl -sf -m 3 "localhost:$PORT/v1/models" >/dev/null && serving=1
   local u
@@ -127,6 +192,8 @@ switch() {
     [ "$u" = "${UNIT[$tgt]}" ] && continue
     $SC is-active -q "$u" || [ "$($SC is-active "$u" 2>/dev/null)" = activating ] || continue
     if [ $PREEMPT = 1 ] && [ $serving = 0 ]; then
+      # Half-loaded engine that serves nobody: queue the unit stop first (cancels any auto-restart),
+      # then SIGKILL its container so the stop does not sit in a 60 s graceful shutdown.
       echo "  aborting half-loaded $u"
       $SC stop --no-block "$u" 2>/dev/null
       [ -n "${CONTAINER[$u]:-}" ] && docker kill "${CONTAINER[$u]}" >/dev/null 2>&1
@@ -138,23 +205,23 @@ switch() {
   # remove any containers from the registry (for a clean GPU-free state)
   local containers; containers=$(python3 -c "import json;print(' '.join(e['container'] for e in json.load(open('$REG'))['engines'] if e.get('container')))")
   [ -n "$containers" ] && docker rm -f $containers >/dev/null 2>&1
-  wait_gpus_free "$(python3 -c "import json;print((json.load(open('$REG'))['engines'] and [e for e in json.load(open('$REG'))['engines'] if e['id']=='$tgt'][0].get('gpu_free_mib',1500)))")" || exit 1
+  if ! wait_gpus_free "$tgt"; then
+    echo "FAILED: GPUs did not clear after stopping $previous"
+    [ "$rollback" = 1 ] && restore_previous "$previous" "$tgt"
+    return 1
+  fi
   echo "starting ${UNIT[$tgt]} (up to ${BOOT[$tgt]}s)..."
   $SC start "${UNIT[$tgt]}"
-  if wait_up $tgt; then
-    smoke $tgt
-    apply_hermes $tgt
+  if wait_up "$tgt" && [ "$(active_target)" = "$tgt" ] && smoke_completion "$tgt"; then
+    apply_hermes "$tgt"; sampling_prune "$tgt"
     status; echo "DONE: $tgt is serving"; return 0
   fi
-  if [ "$rollback" = 1 ] && [ -n "${DEFAULT:-}" ] && [ "$tgt" != "$DEFAULT" ]; then
-    echo "!! $tgt did not come up; rolling back to $DEFAULT"; $SC stop "${UNIT[$tgt]}" 2>/dev/null; switch "$DEFAULT" 0; return 1
-  fi
-  echo "FAILED: $tgt did not come up"
+  echo "FAILED: $tgt did not pass readiness and completion"
+  [ "$rollback" = 1 ] && restore_previous "$previous" "$tgt"
   return 1
 }
 
-CMD="${1:-status}"
-case "$CMD" in
+case "${1:-status}" in
   status) status ;;
   effort)
     EFFORT=$(case "${2:-}" in off|none) echo none;; low|medium|xhigh) echo "$2";; high|max) echo xhigh;; minimal) echo low;; *) return 1;; esac) || { echo "usage: llm-switch effort off|low|medium|xhigh"; exit 2; }
@@ -162,11 +229,9 @@ case "$CMD" in
     [ "$cur" = "$EFFORT" ] && echo "hermes: thinking effort already $EFFORT" || { cp ~/.hermes/config.yaml ~/.hermes/config.yaml.bak-llm-switch-latest; python3 "$H" set agent.reasoning_effort "$EFFORT" && echo "hermes: agent.reasoning_effort ${cur:-<unset>} -> $EFFORT (takes effect on Hermes' next turn)"; } ;;
   hermes-apply) [ -n "${2:-}" ] || { echo "usage: llm-switch hermes-apply <engine-id>"; exit 2; }; [ -n "${UNIT[$2]+set}" ] || { echo "unknown target: $2"; exit 2; }; apply_hermes "$2" ;;
   hermes-sync) t=$(active_target); [ -n "$t" ] && apply_hermes $t || echo "no server active; Hermes left as is" ;;
-  hermes-apply) [ -n "${2:-}" ] || { echo "usage: llm-switch hermes-apply <engine-id>"; exit 2; }; [ -n "${UNIT[$2]+set}" ] || { echo "unknown target: $2"; exit 2; }; apply_hermes "$2" ;;
-  hermes-sync) t=$(active_target); [ -n "$t" ] && apply_hermes $t || echo "no server active; Hermes left as is" ;;
   *)
     # any other arg: must be a registered engine id to switch to
-    if [ -z "${UNIT[$CMD]+set}" ]; then echo "unknown target: $CMD (registered: $IDS)"; sed -n '2,14p' "$0"; exit 2; fi
+    if [ -z "${UNIT[$1]+set}" ]; then echo "unknown target: $1 (registered: $IDS)"; sed -n '2,14p' "$0"; exit 2; fi
     rb=1; force=0; EFFORT=""
     for a in "${@:2}"; do case $a in
       --no-rollback) rb=0 ;; --force) force=1 ;;
@@ -182,10 +247,21 @@ case "$CMD" in
       flock -w 20 9 || { echo "ERROR: the running switch did not stop"; exit 3; }
     fi
     echo $$ > "$LOCK.pid"
-    if [ "$(active_target)" = "$CMD" ] && curl -sf -m 3 "localhost:$PORT/v1/models" >/dev/null; then
-      echo "$CMD is already serving"; apply_hermes "$CMD"; echo "DONE: $CMD is serving"; exit 0
+    if [ "$(active_target)" = "$1" ] && curl -sf -m 3 "localhost:$PORT/v1/models" >/dev/null; then
+      if smoke_completion "$1"; then
+        echo "$1 is already serving"; apply_hermes "$1"; echo "DONE: $1 is serving"; exit 0
+      fi
+      echo "FAILED: $1 is active but did not pass the completion smoke; no restart attempted"
+      exit 1
     fi
-    b=$(busy_requests); [ -z "$b" ] && b=0
-    if [ "$b" -gt 0 ] && [ $force = 0 ]; then echo "BUSY: the current server has $b request(s) in flight. Re-run with --force to switch anyway."; exit 4; fi
-    switch "$CMD" $rb ;;
+    if curl -sf -m 3 "localhost:$PORT/v1/models" >/dev/null; then
+      b=$(busy_requests)
+      if [ "$b" = unknown ] && [ $force = 0 ]; then
+        echo "BUSY STATE UNKNOWN: metrics unavailable. Check the current server or re-run with --force."; exit 4
+      fi
+      if [ "$b" != unknown ] && [ "$b" -gt 0 ] && [ $force = 0 ]; then
+        echo "BUSY: the current server has $b request(s) in flight. Re-run with --force to switch anyway."; exit 4
+      fi
+    fi
+    switch "$1" $rb ;;
 esac
