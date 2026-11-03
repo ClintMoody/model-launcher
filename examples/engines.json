@@ -1,0 +1,42 @@
+{
+  "engines": [
+    {
+      "id": "example-27b",
+      "label": "Qwen3.8-27B (HyperQwen)",
+      "unit": "vllm-llm.service",
+      "container": "vllm-hyperqwen",
+      "port": 8091,
+      "api_name": "local-model",
+      "health_url": "http://127.0.0.1:8091/v1/models",
+      "boot_budget_s": 600,
+      "gpu_free_mib": 1500,
+      "require_mount": null,
+      "hermes": {
+        "reasoning_effort": "none",
+        "max_concurrent_children": 8,
+        "child_timeout_seconds": 1200,
+        "stale_timeout_seconds": 900
+      },
+      "default": true
+    },
+    {
+      "id": "example-flashnext",
+      "label": "Flash-Next HQ",
+      "unit": "flashnext-hq.service",
+      "container": "flashnext-hq",
+      "port": 8091,
+      "api_name": "local-model",
+      "health_url": "http://127.0.0.1:8091/v1/models",
+      "boot_budget_s": 1500,
+      "gpu_free_mib": 1500,
+      "require_mount": null,
+      "hermes": {
+        "reasoning_effort": "medium",
+        "max_concurrent_children": 2,
+        "child_timeout_seconds": 3600,
+        "stale_timeout_seconds": 1800
+      },
+      "default": false
+    }
+  ]
+}
