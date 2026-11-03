@@ -1,7 +1,7 @@
 [project]
 name = "model-launcher"
-version = "0.1.0"
-description = "Generalized LLM Launcher: registry-driven engine switching, Tailscale-reachable, agent-controllable, Hermes plug-and-play."
+version = "0.2.0"
+description = "Generalized LLM Launcher: registry-driven engine switching, live meters, refusal-projection toggles, self-hosted service discovery, Tailscale-reachable, agent-controllable, Hermes plug-and-play."
 requires-python = ">=3.9"
 # stdlib-only runtime: no third-party dependencies. dev tools below are not shipped.
 
@@ -10,7 +10,8 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-py-modules = ["server", "registry", "hermes_cfg"]
+py-modules = ["server", "registry", "hermes_cfg", "discovery", "sampling_cfg",
+              "switch_worker", "verify_orca"]
 
 [tool.ruff]
 line-length = 100

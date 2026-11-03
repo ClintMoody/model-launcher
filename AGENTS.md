@@ -15,6 +15,10 @@ restart needed).
   `api_name` (the OpenAI `/v1` model name), `health_url`, `boot_budget_s`, `gpu_free_mib`, optional
   `require_mount`, a `hermes` block (`reasoning_effort`, `max_concurrent_children`, `child_timeout_seconds`,
   `stale_timeout_seconds`), and an optional `default` flag (exactly one engine is the rollback target).
+  Optional extras since v0.2.0: `served_name` (the model id the engine ADVERTISES when it differs from
+  `api_name`, e.g. a TabbyAPI directory basename), `verify_script` (repo-root-relative integrity gate run
+  before switching, e.g. `verify_orca.py`), and `display` (the UI card: `name`, `engine`, `blurb`,
+  `facts`, `stages`, `ablate` refusal-projection profile, `default_effort`, `primary`, `staged`).
   There is also a top-level `config` block holding the bearer `token`.
 - **Serving port:** the engine's `port` (usually 8091). Clients point at that port + the engine's `api_name`.
 - **Switch engine:** `bin/llm-switch` (the single source of truth for the lifecycle: lock, busy guard,
@@ -23,15 +27,24 @@ restart needed).
 
 ## The API (base `http://<host>:8799`)
 Read endpoints are **open**. Every **mutating** endpoint requires the bearer token, sent as
-`Authorization: Bearer <token>` (or `X-Launcher-Token: <token>`). Until a token is set (first boot),
-mutating calls are allowed so you can set one.
+`Authorization: Bearer *** (or `X-Launcher-Token: <token>`). The bundled UI sends the
+`X-Launcher: 1` header instead (same-host UI trust; the bind is loopback + Tailscale only).
+Until a token is set (first boot), `POST /api/config` stays open so you can set one, and every
+other mutating call is refused with `403` unless it carries the UI header.
 
 | Method & path | Purpose | Auth |
 |---|---|---|
 | `GET /api/detect` | hardware + prerequisite probe (GPUs, Tailscale IP, Docker, nvidia runtime, Ollama, Hermes config, free ports) | open |
 | `GET /api/engines` | list registered engines + live unit states | open |
 | `GET /api/status` | active engine, job, progress, GPUs, RAM, Hermes values | open |
-| `GET /api/journal` | the switch log | open |
+| `GET /api/journal` | the switch log (pass `?target=<engine-id>` for one engine's unit journal) | open |
+| `GET /api/log` | the full switch log (plain text) | open |
+| `GET /api/services` | self-hosted services discovered on this box (ports/containers/unit sockets), with `?nocache=1` to force a refresh | open |
+| `GET /api/sampling` | the current sampling params (`providers.custom.extra_body`) | open |
+| `POST /api/sampling` `{values:{...}}` or `{clear:true}` or `{probe:true}` | edit the sampling params; each accepted key is probed against the live engine first | token |
+| `POST /api/power` `{cap?, action?}` | GPU power cap (needs the `LAUNCHER_GPU_POWER` helper configured) | token |
+| `POST /api/restart` `{target?}` | restart the ACTIVE engine as itself (no model change); one retry, then the default engine as last resort | token |
+| `POST /api/ablate` `{on, target?}` | toggle an engine's refusal projection; restarting the active engine applies it now | token |
 | `POST /api/engines` | register an engine (body = one engine record). 409 if the id already exists. | token |
 | `PATCH /api/engines/<id>` | update fields on one engine. 404 if unknown. | token |
 | `DELETE /api/engines/<id>` | remove an engine (re-assigns default if it was the default). | token |
@@ -74,6 +87,8 @@ draw, and lowering it slows every engine.
   the latter writes the string `none` as a YAML null, which turns thinking back ON).
 - **Auth is the Tailscale boundary + the bearer token.** The server binds to `127.0.0.1` + the Tailscale
   IP only, never the LAN. Keep the token out of any log, file, or message.
+- **Staged engines stay locked** until `LAUNCHER_STAGED_APPROVED=1` (or `ORCA_LIVE_TRIAL=1`) is set:
+  switching to one returns `409` "needs separate approval".
 
 ## Gotchas
 - The `hermes_cfg.py` writer is a **line editor**: it only edits keys that already exist in

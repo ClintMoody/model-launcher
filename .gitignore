@@ -3,8 +3,10 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .venv/
-# the registry is per-machine data; the example is committed, the live one is not
-engines.json
+# the registry is per-machine data; the example is committed, the live one is not.
+# Anchored to the repo root so tests/fixtures/engines.json (the committed production
+# roster fixture) stays tracked.
+/engines.json
 onboarding.json
 *.bak-install-*
 *.bak-llm-switch-*
