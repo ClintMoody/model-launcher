@@ -1,0 +1,22 @@
+{
+  "_comment": "Taste layer over auto-discovery. Re-read on every discovery pass, so edits apply without restarting the launcher. Keys under hide/labels/notes/paths are port numbers as strings; for a container with no published port use its name.",
+  "extra": [],
+  "hide": {
+    "8000": "duplicate bare directory listing of the same folder 8090 serves; the real app is 8090 /ui/map.html",
+    "47618": "IPv6 twin of the Tailscale local device page on 48563"
+  },
+  "labels": {
+    "8650": "Oversight dev server"
+  },
+  "notes": {
+    "8090": "traffic map UI at /ui/map.html",
+    "8091": "TabbyAPI docs at /docs",
+    "8644": "gateway health endpoint",
+    "8650": "transient: only answers while an oversight task runs (ov_serve.py)"
+  },
+  "paths": {
+    "8090": "/ui/map.html",
+    "8091": "/docs",
+    "8644": "/health"
+  }
+}

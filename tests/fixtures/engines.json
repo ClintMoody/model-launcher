@@ -1,0 +1,394 @@
+{
+  "engines": [
+    {
+      "id": "27b",
+      "label": "Qwen3.8 27B",
+      "unit": "vllm-llm.service",
+      "container": "vllm-hyperqwen",
+      "port": 8091,
+      "api_name": "local-model",
+      "health_url": "http://127.0.0.1:8091/v1/models",
+      "boot_budget_s": 600,
+      "gpu_free_mib": 1500,
+      "require_mount": null,
+      "served_name": null,
+      "verify_script": null,
+      "display": {
+        "name": "Qwen3.8 27B",
+        "engine": "vLLM · HyperQwen · DFlash2 · TP2",
+        "model": "dbirks/Qwen3.8-27B-W4A16-AutoRound (HyperQwen \"-fast\" variant)",
+        "extra": "Drafter: syvai/Qwen3.8-27B-DFlash2-W4A16",
+        "blurb": "Everyday default. Fast and handles many sessions at once.",
+        "facts": ["~170 tok/s", "16 concurrent", "262K context", "~3 min switch"],
+        "primary": true,
+        "default_effort": "off",
+        "stages": [
+          ["Checking model files and patches", "PASS .*applied|PASS .*present", null],
+          ["Starting vLLM", "non-default args", null],
+          ["Loading weights into GPU memory", "Loading model from scratch", ["vram", 19600]],
+          ["Allocating GPU KV cache (394K tokens)", "GPU KV cache size", null],
+          ["Pinning the 128 GB RAM KV tier", "Created mmap file|Opened existing mmap file", ["ram", 140]],
+          ["Warming up kernels", "JIT kernel warmup|Kernel JIT monitor|init engine .* took", null],
+          ["Opening the API", "Multi-modal warmup completed|Starting vLLM server|Application startup complete", null]
+        ]
+      },
+      "hermes": {
+        "reasoning_effort": "none",
+        "max_concurrent_children": 8,
+        "child_timeout_seconds": 1200,
+        "stale_timeout_seconds": 900
+      },
+      "default": true
+    },
+    {
+      "id": "27b-orca",
+      "label": "Qwen3.8 27B: Orca abliterated",
+      "unit": "qwen27-orca.service",
+      "container": "vllm-hyperqwen-orca",
+      "port": 8091,
+      "api_name": "local-model",
+      "health_url": "http://127.0.0.1:8091/v1/models",
+      "boot_budget_s": 900,
+      "gpu_free_mib": 1500,
+      "require_mount": "/mnt/fastdata",
+      "served_name": null,
+      "verify_script": "verify_orca.py",
+      "display": {
+        "name": "Qwen3.8 27B: Orca abliterated",
+        "engine": "vLLM · HyperQwen · asymmetric AWQ · TP2",
+        "model": "Ar4ikov/Qwen3.8-27B-Uncensored-AWQ-W4A16-ASYM-HyperQwen-fast",
+        "extra": "Drafter: syvai/Qwen3.8-27B-DFlash2-W4A16",
+        "blurb": "Orca-derived 27B alternative. Staged only; live startup, quality, speed and workload not yet verified on this box.",
+        "facts": ["pinned checkpoint", "untested on this box", "stock 27B remains reboot default"],
+        "primary": true,
+        "staged": true,
+        "default_effort": "off",
+        "stages": [
+          ["Waiting for the unverified Orca API", "Application startup complete|Starting vLLM server", null]
+        ]
+      },
+      "hermes": {
+        "reasoning_effort": "none",
+        "max_concurrent_children": 8,
+        "child_timeout_seconds": 1200,
+        "stale_timeout_seconds": 900
+      },
+      "default": false
+    },
+    {
+      "id": "fn-hq",
+      "label": "Qwen3.8 Flash-Next",
+      "unit": "flashnext-hq.service",
+      "container": "flashnext-hq",
+      "port": 8091,
+      "api_name": "local-model",
+      "health_url": "http://127.0.0.1:8091/v1/models",
+      "boot_budget_s": 1500,
+      "gpu_free_mib": 1500,
+      "require_mount": "/mnt/fastdata",
+      "served_name": "qwen3.8-flash-next-exl3-4.05bpw",
+      "verify_script": null,
+      "display": {
+        "name": "Qwen3.8 Flash-Next",
+        "engine": "ExLlamaV3 1.5.1 · 4.05 bpw · 8-bit KV",
+        "model": "turboderp/Qwen3.8-Flash-Next-exl3 · branch 4.05bpw_h6_ng6",
+        "extra": "Drafter: built-in MTP head (in the quant)",
+        "blurb": "Strongest reasoning (125B MoE). For hard problems, one session at a time.",
+        "facts": ["~45 tok/s", "1-2 concurrent", "262K context", "~2.5 min switch"],
+        "primary": true,
+        "default_effort": "medium",
+        "stages": [
+          ["Starting ExLlamaV3", "exllamav3 version", null],
+          ["Loading n-gram table and vision into RAM", "Loading n-gram embeddings|Keeping vision model", null],
+          ["Loading weights (CPU experts to RAM, then GPUs)", "INFO:\\s+Loading model|Loading model$", ["ram+vram", 80, 42400]],
+          ["Starting CPU expert workers", "Model loaded in", null],
+          ["Opening the API", "Serving OAI API", null]
+        ]
+      },
+      "hermes": {
+        "reasoning_effort": "medium",
+        "max_concurrent_children": 2,
+        "child_timeout_seconds": 3600,
+        "stale_timeout_seconds": 1800
+      },
+      "default": false
+    },
+    {
+      "id": "fn-ablit",
+      "label": "Flash-Next (abliterated)",
+      "unit": "flashnext-ablit.service",
+      "container": "flashnext-ablit",
+      "port": 8091,
+      "api_name": "local-model",
+      "health_url": "http://127.0.0.1:8091/v1/models",
+      "boot_budget_s": 1500,
+      "gpu_free_mib": 1500,
+      "require_mount": "/mnt/fastdata",
+      "served_name": "Qwen3.8-Flash-Next-Uncensored-exl3-4.05bpw",
+      "verify_script": null,
+      "display": {
+        "name": "Flash-Next (abliterated)",
+        "engine": "ExLlamaV3 1.5.1 · 4.05 bpw · 8-bit KV",
+        "model": "Lygodactylus/Qwen3.8-Flash-Next-Uncensored-exl3 · 4.05 bpw (abliterated)",
+        "extra": "Drafter: built-in MTP head (in the quant)",
+        "blurb": "Same as Flash-Next HQ, refusal direction removed. Identical profile otherwise.",
+        "facts": ["~45 tok/s", "1-2 concurrent", "262K context", "~2.5 min switch"],
+        "primary": true,
+        "default_effort": "medium",
+        "stages": [
+          ["Starting ExLlamaV3", "exllamav3 version", null],
+          ["Loading n-gram table and vision into RAM", "Loading n-gram embeddings|Keeping vision model", null],
+          ["Loading weights (CPU experts to RAM, then GPUs)", "INFO:\\s+Loading model|Loading model$", ["ram+vram", 80, 42400]],
+          ["Starting CPU expert workers", "Model loaded in", null],
+          ["Opening the API", "Serving OAI API", null]
+        ]
+      },
+      "hermes": {
+        "reasoning_effort": "medium",
+        "max_concurrent_children": 2,
+        "child_timeout_seconds": 3600,
+        "stale_timeout_seconds": 1800
+      },
+      "default": false
+    },
+    {
+      "id": "fn-exl3",
+      "label": "Flash-Next (fast)",
+      "unit": "flashnext-exl3.service",
+      "container": "flashnext-exl3",
+      "port": 8091,
+      "api_name": "local-model",
+      "health_url": "http://127.0.0.1:8091/v1/models",
+      "boot_budget_s": 1500,
+      "gpu_free_mib": 1500,
+      "require_mount": null,
+      "served_name": "qwen3.8-flash-next-exl3-3.05bpw",
+      "verify_script": null,
+      "display": {
+        "name": "Flash-Next (fast)",
+        "engine": "ExLlamaV3 · 3.05 bpw · Q4 KV",
+        "model": "turboderp/Qwen3.8-Flash-Next-exl3 · branch 3.05bpw_h5_ng5",
+        "extra": "Drafter: built-in MTP head (in the quant)",
+        "blurb": "Faster Flash-Next, lower precision. 204K context.",
+        "facts": ["~60 tok/s", "204K context"],
+        "primary": false,
+        "default_effort": "medium",
+        "stages": [
+          ["Starting ExLlamaV3", "exllamav3 version", null],
+          ["Loading n-gram table and vision into RAM", "Loading n-gram embeddings|Keeping vision model", null],
+          ["Loading weights (CPU experts to RAM, then GPUs)", "INFO:\\s+Loading model|Loading model$", ["ram+vram", 56, 44500]],
+          ["Starting CPU expert workers", "Model loaded in", null],
+          ["Opening the API", "Serving OAI API", null]
+        ]
+      },
+      "hermes": {
+        "reasoning_effort": "medium",
+        "max_concurrent_children": 2,
+        "child_timeout_seconds": 3600,
+        "stale_timeout_seconds": 1800
+      },
+      "default": false
+    },
+    {
+      "id": "fn-vllm",
+      "label": "Flash-Next (vLLM)",
+      "unit": "flashnext-vllm.service",
+      "container": "flashnext-vllm",
+      "port": 8091,
+      "api_name": "local-model",
+      "health_url": "http://127.0.0.1:8091/v1/models",
+      "boot_budget_s": 1800,
+      "gpu_free_mib": 1500,
+      "require_mount": null,
+      "served_name": null,
+      "verify_script": null,
+      "display": {
+        "name": "Flash-Next (vLLM)",
+        "engine": "vLLM · W4A16 · BF16 KV",
+        "model": "albucino/Qwen3.8-Flash-Next-W4A16-FP8PLE",
+        "extra": "Drafter: compact INT4 MTP3 head (runtime/mtp-int4-g32)",
+        "blurb": "Slow prefill; single long jobs only.",
+        "facts": ["~70 tok/s", "262K context", "~8 min switch"],
+        "primary": false,
+        "default_effort": "medium",
+        "stages": [
+          ["Starting vLLM", "Initializing a V1 LLM engine", null],
+          ["Loading weights (25 shards + FP8 n-gram table)", "Loading model|Loading safetensors", ["vram", 40000]],
+          ["Allocating KV cache", "GPU KV cache size", null],
+          ["Capturing CUDA graphs", "Capturing|Graph capturing", null],
+          ["Opening the API", "Starting vLLM server|Application startup complete", null]
+        ]
+      },
+      "hermes": {
+        "reasoning_effort": "medium",
+        "max_concurrent_children": 2,
+        "child_timeout_seconds": 3600,
+        "stale_timeout_seconds": 1800
+      },
+      "default": false
+    },
+    {
+      "id": "glm-bucko",
+      "label": "GLM-5.3 (Bucko)",
+      "unit": "glm-bucko.service",
+      "container": "glm53-flash",
+      "port": 8091,
+      "api_name": "local-model",
+      "health_url": "http://127.0.0.1:8091/v1/models",
+      "boot_budget_s": 1800,
+      "gpu_free_mib": 1500,
+      "require_mount": "/mnt/fastdata",
+      "served_name": null,
+      "verify_script": null,
+      "display": {
+        "name": "GLM-5.3 (Bucko)",
+        "engine": "vLLM+EXL3 hybrid · 3.05 bpw · 262K",
+        "model": "turboderp/GLM-5.3-Flash-exl3 · 3.05 bpw (DominikBucko 2x3090 recipe)",
+        "extra": "vLLM + ExLlamaV3 hybrid · CPU expert pool · no drafter",
+        "blurb": "Deep single-stream GLM work. One request at a time. NOT yet benched or quality-gated on this box.",
+        "facts": ["~47-50 tok/s (near-twin)", "1 concurrent", "262K context", "~10-20 min switch"],
+        "primary": true,
+        "default_effort": "medium",
+        "stages": [
+          ["Starting vLLM + GLM-5.3 overlay", "Initializing a V1 LLM engine|glm53", null],
+          ["Planning the CPU expert pools", "host CPU plan|hybrid expert mode", null],
+          ["Loading weights (GPU halves + ~110 GiB pinned host experts)", "Loading model|Loading safetensors|pinned .* host memory", ["ram", 110]],
+          ["Starting CPU expert workers", "hybrid expert pool ready", null],
+          ["Allocating KV cache", "GPU KV cache size", null],
+          ["Opening the API", "Starting vLLM server|Application startup complete", null]
+        ]
+      },
+      "hermes": {
+        "reasoning_effort": "medium",
+        "max_concurrent_children": 1,
+        "child_timeout_seconds": 3600,
+        "stale_timeout_seconds": 1800
+      },
+      "default": false
+    },
+    {
+      "id": "glm-maya",
+      "label": "GLM Maya (paged, current)",
+      "unit": "glm-maya.service",
+      "container": null,
+      "port": 8091,
+      "api_name": "local-model",
+      "health_url": "http://127.0.0.1:8091/v1/models",
+      "boot_budget_s": 3600,
+      "gpu_free_mib": 1500,
+      "require_mount": "/mnt/fastdata",
+      "served_name": null,
+      "verify_script": null,
+      "display": {
+        "name": "GLM Maya (paged, current)",
+        "engine": "Project Maya/Strata · paged cache · 262K",
+        "model": "peasentsmith/GLM-5.3-Flash-Maya-GGUF · Maya-S24 pack",
+        "extra": "Drafter: DFlash2 Q4_K_M (kept only if speed calibration says so)",
+        "blurb": "Current GLM setup with paged attention; this is the known working server.",
+        "facts": ["262K context", "switch requires a model restart"],
+        "primary": true,
+        "default_effort": "medium",
+        "ablate": {
+          "cfg_key": "MAYA_CFG",
+          "kind": "env",
+          "exe_policy": "patched",
+          "label": "GLM-5.3 Flash (refusal projection, 45 layers x 3 directions)"
+        },
+        "stages": [
+          ["Starting the Maya engine", "loading the model", ["ram", 240]],
+          ["Pinning the expert tiers (desktop feels frozen; this is expected)", "still starting", null],
+          ["Opening the API", "^ready: http", null]
+        ]
+      },
+      "hermes": {
+        "reasoning_effort": "medium",
+        "max_concurrent_children": 1,
+        "child_timeout_seconds": 3600,
+        "stale_timeout_seconds": 1800
+      },
+      "default": false
+    },
+    {
+      "id": "glm-maya-upstream",
+      "label": "GLM Maya (upstream)",
+      "unit": "glm-maya-upstream.service",
+      "container": null,
+      "port": 8091,
+      "api_name": "local-model",
+      "health_url": "http://127.0.0.1:8091/v1/models",
+      "boot_budget_s": 3600,
+      "gpu_free_mib": 1500,
+      "require_mount": "/mnt/fastdata",
+      "served_name": null,
+      "verify_script": null,
+      "display": {
+        "name": "GLM Maya (upstream)",
+        "engine": "Project Maya/Strata · upstream + local ablate hook",
+        "model": "GLM-5.3-Flash Maya-S24 · upstream v1.1.48",
+        "extra": "Independent upstream checkout and model pack",
+        "blurb": "Upstream v1.1.48 with the local refusal-projection hook, built as the stock release plus one source patch. Boot and refusal projection re-verified on v1.1.46 (2026-11-01); the v1.1.48 boot is verified in the same day's upgrade window.",
+        "facts": ["262K context", "refusal projection available", "one model at a time"],
+        "primary": true,
+        "default_effort": "medium",
+        "ablate": {
+          "cfg_key": "UPSTREAM_CFG",
+          "kind": "env",
+          "exe_policy": "upstream",
+          "label": "GLM-5.3 Flash upstream (refusal projection, 45 layers x 3 directions)"
+        },
+        "stages": [
+          ["Waiting for the upstream GLM API", "^ready: http", null]
+        ]
+      },
+      "hermes": {
+        "reasoning_effort": "medium",
+        "max_concurrent_children": 1,
+        "child_timeout_seconds": 3600,
+        "stale_timeout_seconds": 1800
+      },
+      "default": false
+    },
+    {
+      "id": "deepseek-v41-maya",
+      "label": "DeepSeek V4.1 Flash 1017",
+      "unit": "deepseek-v41-maya.service",
+      "container": null,
+      "port": 8091,
+      "api_name": "local-model",
+      "health_url": "http://127.0.0.1:8091/v1/models",
+      "boot_budget_s": 3600,
+      "gpu_free_mib": 1500,
+      "require_mount": "/mnt/fastdata",
+      "served_name": null,
+      "verify_script": null,
+      "display": {
+        "name": "DeepSeek V4.1 Flash 1017",
+        "engine": "Project Maya v1.1.48 · DS4",
+        "model": "DeepSeek-V4.1-Flash-1017 · Maya-S",
+        "extra": "Independent DeepSeek config and model pack",
+        "blurb": "Live boot, responses, tools and long-context verified 2026-10-28. Vision verified 2026-10-29. Running the v1.1.48 build since 2026-11-01.",
+        "facts": ["262K context (DS4 tested ceiling; 1M reachable)", "~2.2 GB KV at 1M", "refusal projection available", "native abliterated build exists but is HF-gated", "one model at a time"],
+        "primary": true,
+        "default_effort": "xhigh",
+        "ablate": {
+          "cfg_key": "DS4_CFG",
+          "kind": "args",
+          "label": "DeepSeek V4.1 Flash (refusal projection, 32 layers, one direction)",
+          "vec_key": "DS4_VEC",
+          "layer_key": null,
+          "scale_key": null
+        },
+        "stages": [
+          ["Waiting for the DeepSeek API", "^ready: http", null]
+        ]
+      },
+      "hermes": {
+        "reasoning_effort": "high",
+        "max_concurrent_children": 1,
+        "child_timeout_seconds": 3600,
+        "stale_timeout_seconds": 1800
+      },
+      "default": false
+    }
+  ]
+}
